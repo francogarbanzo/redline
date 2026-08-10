@@ -81,6 +81,15 @@ test('overlapping an existing comment is refused rather than nested', () => {
   );
 });
 
+test('a whitespace-padded selection still round-trips', () => {
+  // A browser selection often includes a trailing space. It gets trimmed before
+  // anchoring, but even untrimmed the document must survive the round trip.
+  const start = doc.indexOf(' brown ');
+  const out = insert(doc, { start, end: start + ' brown '.length, cls: 'note', body: 'x' });
+  assert.equal(parse(out.raw).clean, doc);
+  assert.equal(remove(out.raw, out.id), doc);
+});
+
 test('blocks carry offsets that address the clean document', () => {
   const bs = blocks(doc);
   assert.equal(bs.length, 2);

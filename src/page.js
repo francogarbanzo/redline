@@ -265,8 +265,10 @@ document.addEventListener('mouseup', function(e){
   var sel = window.getSelection();
   if (!sel || sel.isCollapsed || !sel.rangeCount){ closeBar(); return; }
   var blk = ancestorBlock(sel.anchorNode);
-  var text = sel.toString();
-  if (!blk || !text.trim()){ closeBar(); return; }
+  // Trim the selection. Double-click and drag routinely grab a trailing space,
+  // and an anchor that swallows whitespace makes an ugly file for no gain.
+  var text = sel.toString().replace(/^\s+|\s+$/g, '');
+  if (!blk || !text){ closeBar(); return; }
 
   pending = {blockIndex: +blk.dataset.i, text: text, occurrence: occurrenceOf(blk, text)};
   var rect = sel.getRangeAt(0).getBoundingClientRect();

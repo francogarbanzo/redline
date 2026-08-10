@@ -112,10 +112,11 @@ export function createServer(file) {
 
         let start = blk.start;
         let end = blk.end;
-        const idx = nth(blk.source, b.text, b.occurrence ?? 0);
+        const text = String(b.text ?? '').replace(/^\s+|\s+$/g, '');
+        const idx = text ? nth(blk.source, text, b.occurrence ?? 0) : -1;
         if (idx !== -1) {
           start = blk.start + idx;
-          end = start + b.text.length;
+          end = start + text.length;
         }
 
         let out;
