@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parse, insert, remove } from './criticmarkup.js';
+import { parse, insert, remove, suggest, accept, reject, replaceRange } from './criticmarkup.js';
 import { blocks } from './render.js';
 import { page } from './page.js';
 import * as trace from './trace.js';
@@ -12,17 +12,17 @@ const json = (res, code, obj) => {
 };
 
 const body = (req) =>
-  new Promise((resolve, reject) => {
+  new Promise((resolve, reject_) => {
     let d = '';
     req.on('data', (c) => {
       d += c;
-      if (d.length > 1e6) reject(new Error('payload too large'));
+      if (d.length > 1e6) reject_(new Error('payload too large'));
     });
     req.on('end', () => {
       try {
         resolve(JSON.parse(d || '{}'));
       } catch (e) {
-        reject(e);
+        reject_(e);
       }
     });
   });
@@ -38,28 +38,45 @@ function nth(haystack, needle, n) {
   return i;
 }
 
-export function agentPrompt(file, comments) {
-  if (!comments.length) return 'No open redline comments in ' + file + '.\n';
+export function agentPrompt(file, { comments, suggestions }) {
+  if (!comments.length && !suggestions.length) return 'No open redline markup in ' + file + '.\n';
 
   const lines = [
-    'Address the redline comments in ' + file + '.',
+    'Address the redline markup in ' + file + '.',
     '',
-    'Comments live in the file itself as CriticMarkup:',
-    '  {==quoted text==}{>>[rl:ID class] body<<}',
+    'It lives in the file itself, as CriticMarkup:',
+    '  {==quoted text==}{>>[rl:ID class] body<<}   a comment to act on',
+    '  {~~old~>new~~}                             a specific replacement to make',
+    '  {--old--}                                  text to delete',
     '',
-    'For each one: make the change it asks for, then delete that comment markup,',
-    'leaving the quoted text (as revised) in place. Work through issues first,',
-    'then suggestions. Notes are context and may need no edit.',
-    'Do not remove a comment you did not act on.',
+    'Apply every suggestion exactly as written, replacing the whole unit with the',
+    'new text (or nothing, for a deletion). Suggestions are not up for interpretation.',
     '',
-    'Open comments:',
+    'For each comment: make the change it asks for, then delete that comment markup,',
+    'leaving the quoted text (as revised) in place. Work through issues first, then',
+    'suggestions, then notes. Do not remove a comment you did not act on. If you',
+    'disagree with one, leave it in place and say so.',
   ];
-  for (const c of comments) {
-    lines.push('');
-    lines.push('[' + c.id + '] ' + c.cls.toUpperCase());
-    if (c.quoted) lines.push('  on: "' + c.quoted.replace(/\s+/g, ' ').slice(0, 160) + '"');
-    lines.push('  says: ' + c.body);
+
+  if (suggestions.length) {
+    lines.push('', 'Suggested edits:');
+    for (const s of suggestions) {
+      lines.push('');
+      lines.push('  replace: "' + s.old.replace(/\s+/g, ' ').slice(0, 160) + '"');
+      lines.push('     with: ' + (s.next ? '"' + s.next.replace(/\s+/g, ' ').slice(0, 160) + '"' : '(delete it)'));
+    }
   }
+
+  if (comments.length) {
+    lines.push('', 'Comments:');
+    for (const c of comments) {
+      lines.push('');
+      lines.push('[' + c.id + '] ' + c.cls.toUpperCase());
+      if (c.quoted) lines.push('  on: "' + c.quoted.replace(/\s+/g, ' ').slice(0, 160) + '"');
+      lines.push('  says: ' + c.body);
+    }
+  }
+
   lines.push('');
   return lines.join('\n');
 }
@@ -71,13 +88,25 @@ export function createServer(file) {
 
   const readDoc = () => {
     const raw = fs.readFileSync(abs, 'utf8');
-    const { clean, comments } = parse(raw);
-    return { raw, clean, comments, blocks: blocks(clean) };
+    const { clean, comments, suggestions } = parse(raw);
+    return { raw, clean, comments, suggestions, blocks: blocks(clean) };
   };
 
   const write = (raw) => {
     lastWritten = trace.docHash(raw);
     fs.writeFileSync(abs, raw);
+  };
+
+  // Turn "this text, in this block, this many occurrences in" into a span of the
+  // clean document. Falls back to the whole block when the selection carries
+  // markdown syntax that the rendered text does not.
+  const anchor = (doc, b) => {
+    const blk = doc.blocks[b.blockIndex];
+    if (!blk) return null;
+    const text = String(b.text ?? '').replace(/^\s+|\s+$/g, '');
+    const idx = text ? nth(blk.source, text, b.occurrence ?? 0) : -1;
+    if (idx === -1) return { start: blk.start, end: blk.end, exact: false };
+    return { start: blk.start + idx, end: blk.start + idx + text.length, exact: true };
   };
 
   const server = http.createServer(async (req, res) => {
@@ -94,34 +123,26 @@ export function createServer(file) {
         const d = readDoc();
         return json(res, 200, {
           path: abs,
-          blocks: d.blocks.map((b) => ({ start: b.start, end: b.end, html: b.html })),
+          blocks: d.blocks.map((b) => ({ start: b.start, end: b.end, source: b.source, html: b.html })),
           comments: d.comments,
+          suggestions: d.suggestions,
         });
       }
 
       if (route === '/api/prompt') {
         res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-        return res.end(agentPrompt(abs, readDoc().comments));
+        return res.end(agentPrompt(abs, readDoc()));
       }
 
       if (route === '/api/comment' && req.method === 'POST') {
         const b = await body(req);
         const d = readDoc();
-        const blk = d.blocks[b.blockIndex];
-        if (!blk) return json(res, 400, { error: 'unknown block' });
-
-        let start = blk.start;
-        let end = blk.end;
-        const text = String(b.text ?? '').replace(/^\s+|\s+$/g, '');
-        const idx = text ? nth(blk.source, text, b.occurrence ?? 0) : -1;
-        if (idx !== -1) {
-          start = blk.start + idx;
-          end = start + text.length;
-        }
+        const at = anchor(d, b);
+        if (!at) return json(res, 400, { error: 'unknown block' });
 
         let out;
         try {
-          out = insert(d.raw, { start, end, cls: b.cls, body: b.body });
+          out = insert(d.raw, { ...at, cls: b.cls, body: b.body });
         } catch (e) {
           return json(res, 400, { error: e.message });
         }
@@ -132,10 +153,9 @@ export function createServer(file) {
           cls: b.cls,
           body: b.body,
           anchor: out.quoted,
-          exact: idx !== -1,
-          hash: trace.docHash(out.raw),
+          exact: at.exact,
         });
-        return json(res, 200, { id: out.id, exact: idx !== -1 });
+        return json(res, 200, { id: out.id, exact: at.exact });
       }
 
       if (route.startsWith('/api/comment/') && req.method === 'DELETE') {
@@ -145,14 +165,60 @@ export function createServer(file) {
         const raw = remove(d.raw, id);
         if (raw === null) return json(res, 404, { error: 'no such comment' });
         write(raw);
+        trace.append(abs, { event: 'comment.resolved', id, by: 'human', cls: was?.cls, body: was?.body });
+        return json(res, 200, { ok: true });
+      }
+
+      if (route === '/api/suggestion' && req.method === 'POST') {
+        const b = await body(req);
+        const d = readDoc();
+        const at = anchor(d, b);
+        if (!at) return json(res, 400, { error: 'unknown block' });
+        if (!at.exact) return json(res, 400, { error: 'could not pin that selection, try selecting plain words' });
+
+        let out;
+        try {
+          out = suggest(d.raw, { ...at, next: String(b.next ?? '') });
+        } catch (e) {
+          return json(res, 400, { error: e.message });
+        }
+        write(out.raw);
+        trace.append(abs, { event: 'suggestion.created', old: out.old, next: out.next });
+        return json(res, 200, { ok: true });
+      }
+
+      const verdict = route.match(/^\/api\/suggestion\/(\d+)\/(accept|reject)$/);
+      if (verdict && req.method === 'POST') {
+        const i = Number(verdict[1]);
+        const d = readDoc();
+        const s = d.suggestions[i];
+        const raw = verdict[2] === 'accept' ? accept(d.raw, i) : reject(d.raw, i);
+        if (raw === null) return json(res, 404, { error: 'no such suggestion' });
+        write(raw);
         trace.append(abs, {
-          event: 'comment.resolved',
-          id,
+          event: 'suggestion.' + verdict[2] + 'ed',
           by: 'human',
-          cls: was?.cls,
-          body: was?.body,
-          hash: trace.docHash(raw),
+          old: s?.old,
+          next: s?.next,
         });
+        return json(res, 200, { ok: true });
+      }
+
+      const blockEdit = route.match(/^\/api\/block\/(\d+)$/);
+      if (blockEdit && req.method === 'PUT') {
+        const b = await body(req);
+        const d = readDoc();
+        const blk = d.blocks[Number(blockEdit[1])];
+        if (!blk) return json(res, 400, { error: 'unknown block' });
+
+        let raw;
+        try {
+          raw = replaceRange(d.raw, blk.start, blk.end, String(b.text ?? ''));
+        } catch (e) {
+          return json(res, 400, { error: 'resolve the markup in this block before editing it' });
+        }
+        write(raw);
+        trace.append(abs, { event: 'block.edited', was: blk.source.trimEnd(), now: String(b.text ?? '') });
         return json(res, 200, { ok: true });
       }
 
@@ -175,7 +241,7 @@ export function createServer(file) {
   });
 
   // Watch the file so an agent rewriting it refreshes the browser. Skip the
-  // writes we made ourselves, or every comment would bounce back as a change.
+  // writes we made ourselves, or every edit would bounce back as a change.
   let timer = null;
   const watcher = fs.watch(abs, () => {
     clearTimeout(timer);

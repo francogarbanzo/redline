@@ -18,19 +18,33 @@ you say what is wrong with it.
 
 ## What redline does
 
-Serves your markdown file in the browser. Select any text, leave a comment,
-classify it as an **issue**, a **suggestion**, or a **note**. Then hand the whole
-set back to whatever agent wrote the document.
+Serves your markdown file in the browser. Then, on any text you select:
 
-The agent edits the file, the browser updates, your remaining comments stay put.
+- **Comment.** Say what is wrong, classified as an **issue**, a **suggestion**, or
+  a **note**. Classification matters, because it lets you tell an agent "fix the
+  issues, skip the notes" and have that mean something.
+- **Suggest an edit.** Rewrite the selected text directly. It shows as a
+  strikethrough and a replacement, and you accept or reject it yourself, or hand
+  it to the agent as an exact instruction rather than a hint. Clearing the box
+  suggests a deletion.
+- **Edit a paragraph outright.** Hover any block, hit `edit`, change the markdown
+  in place.
 
-## Comments live in the file
+Then hand the set back to whatever agent wrote the document. The agent edits the
+file, the browser updates, your remaining markup stays put.
 
-A comment is stored in the document itself, as [CriticMarkup](http://criticmarkup.com/):
+## It all lives in the file
+
+Everything is stored in the document itself, as [CriticMarkup](http://criticmarkup.com/):
 
 ```
 {==leveraged cross-functional synergies==}{>>[rl:k3f9a1 issue] This is filler. Say what was actually built.<<}
+{~~I am writing to express my strong interest in~>I'd love a crack at~~}
+{--and a great addition to your team--}
 ```
+
+A suggestion reads as the *old* text until you accept it, so the document is
+always the document as it currently stands.
 
 This is the whole design. The obvious way to build this is a database of
 comments with character offsets pointing into the file, and it breaks the first
@@ -88,8 +102,9 @@ redline <file.md> --prompt     print the address-these prompt
 
 | | |
 |---|---|
-| select text | open the comment box |
-| `cmd/ctrl` + `enter` | save the comment |
+| select text | open the comment / suggest box |
+| hover a paragraph, click `edit` | rewrite it in place |
+| `cmd/ctrl` + `enter` | save |
 | `esc` | cancel |
 
 ## Prior art
@@ -102,8 +117,10 @@ file format is the interface.
 
 ## Status
 
-v0.1. Anchoring works on prose. A selection that spans markdown syntax, or that
-crosses a block boundary, falls back to anchoring the whole block. Tests:
+v0.2. Anchoring works on prose. A comment on a selection that spans markdown
+syntax, or that crosses a block boundary, falls back to anchoring the whole
+block; a suggestion refuses rather than guessing. Editing a block that contains
+markup is refused too, so an edit can never silently eat a comment. Tests:
 
 ```
 npm test        # unit

@@ -1,6 +1,6 @@
 {
   "name": "redline-md",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Comment on markdown your AI agent wrote, then hand the comments back to it.",
   "type": "module",
   "bin": {

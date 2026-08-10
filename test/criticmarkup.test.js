@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parse, insert, remove } from '../src/criticmarkup.js';
+import { parse, insert, remove, suggest, accept, reject, replaceRange } from '../src/criticmarkup.js';
 import { blocks } from '../src/render.js';
 
 const doc = 'The quick brown fox jumps over the lazy dog.\n\nA second paragraph here.\n';
@@ -88,6 +88,70 @@ test('a whitespace-padded selection still round-trips', () => {
   const out = insert(doc, { start, end: start + ' brown '.length, cls: 'note', body: 'x' });
   assert.equal(parse(out.raw).clean, doc);
   assert.equal(remove(out.raw, out.id), doc);
+});
+
+test('a suggestion reads as the old text until it is accepted', () => {
+  const start = doc.indexOf('quick');
+  const out = suggest(doc, { start, end: start + 5, next: 'sluggish' });
+  assert.match(out.raw, /\{~~quick~>sluggish~~\}/);
+
+  const r = parse(out.raw);
+  assert.equal(r.clean, doc, 'the document still reads as it stands');
+  assert.equal(r.suggestions.length, 1);
+  assert.equal(r.suggestions[0].old, 'quick');
+  assert.equal(r.suggestions[0].next, 'sluggish');
+  assert.equal(r.clean.slice(r.suggestions[0].start, r.suggestions[0].end), 'quick');
+});
+
+test('accept applies the change, reject puts it back', () => {
+  const start = doc.indexOf('quick');
+  const out = suggest(doc, { start, end: start + 5, next: 'sluggish' });
+  assert.equal(accept(out.raw, 0), doc.replace('quick', 'sluggish'));
+  assert.equal(reject(out.raw, 0), doc);
+  assert.equal(accept(out.raw, 7), null);
+});
+
+test('an empty replacement is a deletion', () => {
+  const start = doc.indexOf(' brown');
+  const out = suggest(doc, { start, end: start + 6, next: '' });
+  assert.match(out.raw, /\{-- brown--\}/);
+  assert.equal(parse(out.raw).clean, doc);
+  assert.equal(accept(out.raw, 0), doc.replace(' brown', ''));
+});
+
+test('comments and suggestions coexist without confusing each other', () => {
+  let raw = doc;
+  raw = insert(raw, { start: doc.indexOf('fox'), end: doc.indexOf('fox') + 3, cls: 'note', body: 'hi' }).raw;
+  const clean = parse(raw).clean;
+  raw = suggest(raw, { start: clean.indexOf('lazy'), end: clean.indexOf('lazy') + 4, next: 'idle' }).raw;
+
+  const r = parse(raw);
+  assert.equal(r.clean, doc);
+  assert.equal(r.comments.length, 1);
+  assert.equal(r.suggestions.length, 1);
+  assert.equal(r.comments[0].quoted, 'fox');
+  assert.equal(r.suggestions[0].old, 'lazy');
+  assert.equal(r.clean.slice(r.suggestions[0].start, r.suggestions[0].end), 'lazy');
+});
+
+test('a suggestion refuses to swallow an existing comment', () => {
+  const out = insert(doc, { start: doc.indexOf('quick'), end: doc.indexOf('quick') + 5, cls: 'note', body: 'x' });
+  const clean = parse(out.raw).clean;
+  assert.throws(
+    () => suggest(out.raw, { start: clean.indexOf('quick brown'), end: clean.indexOf('quick brown') + 11, next: 'y' }),
+    /overlaps/
+  );
+  assert.throws(() => suggest(doc, { start: 0, end: 3, next: 'The' }), /same text/);
+});
+
+test('replaceRange rewrites a block but not over markup', () => {
+  const bs = blocks(doc);
+  const out = replaceRange(doc, bs[1].start, bs[1].end, 'Rewritten entirely.');
+  assert.equal(parse(out).clean, doc.replace('A second paragraph here.', 'Rewritten entirely.'));
+
+  const withComment = insert(doc, { start: doc.indexOf('second'), end: doc.indexOf('second') + 6, cls: 'issue', body: 'x' }).raw;
+  const b2 = blocks(parse(withComment).clean)[1];
+  assert.throws(() => replaceRange(withComment, b2.start, b2.end, 'nope'), /overlaps/);
 });
 
 test('blocks carry offsets that address the clean document', () => {

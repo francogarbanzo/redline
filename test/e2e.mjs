@@ -97,6 +97,76 @@ check('trace records resolution', events.includes('comment.resolved'));
 check('trace kept the reasoning after the comment was gone',
   trace.some((t) => t.event === 'comment.resolved' && /filler/.test(t.body || '')));
 
+// 9. suggest a replacement: the document still reads as the old text
+const doc2 = await (await fetch(base + '/api/doc')).json();
+const sBlock = doc2.blocks.findIndex((b) => b.html.includes('strong interest'));
+res = await (
+  await fetch(base + '/api/suggestion', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      blockIndex: sBlock,
+      text: 'I am writing to express my strong interest in',
+      occurrence: 0,
+      next: "I'd love a crack at",
+    }),
+  })
+).json();
+check('creates a suggestion', res.ok === true, JSON.stringify(res));
+
+let now = fs.readFileSync(file, 'utf8');
+check('suggestion is stored as criticmarkup', /\{~~I am writing[\s\S]*?~>I'd love a crack at~~\}/.test(now));
+check('document still reads as the old text', parse(now).clean.includes('I am writing to express'));
+check('suggestion is listed', parse(now).suggestions[0].next === "I'd love a crack at");
+
+// 10. the agent prompt spells it out as a replacement
+const prompt2 = await (await fetch(base + '/api/prompt')).text();
+check('prompt gives the replacement', prompt2.includes("with: \"I'd love a crack at\""));
+
+// 11. accept it
+await fetch(base + '/api/suggestion/0/accept', { method: 'POST' });
+now = fs.readFileSync(file, 'utf8');
+check('accept applies the new text', now.includes("I'd love a crack at the Quality Lead"));
+check('accept clears the markup', !now.includes('{~~'));
+
+// 12. reject puts the old text back
+await fetch(base + '/api/suggestion', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ blockIndex: sBlock, text: 'Quality Lead', occurrence: 0, next: 'Head of Nonsense' }),
+});
+await fetch(base + '/api/suggestion/0/reject', { method: 'POST' });
+now = fs.readFileSync(file, 'utf8');
+check('reject restores the old text', now.includes('Quality Lead') && !now.includes('Head of Nonsense'));
+
+// 13. edit a block by hand
+const doc3 = await (await fetch(base + '/api/doc')).json();
+const eBlock = doc3.blocks.findIndex((b) => b.html.includes('Thank you'));
+await fetch(base + '/api/block/' + eBlock, {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ text: 'Thanks for reading this far.' }),
+});
+now = fs.readFileSync(file, 'utf8');
+check('block edit lands in the file', now.includes('Thanks for reading this far.'));
+check('block edit left the rest alone', now.includes('Quality Lead'));
+
+// 14. editing a block that holds a comment is refused, not silently destructive
+await fetch(base + '/api/comment', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ blockIndex: eBlock, text: 'Thanks', occurrence: 0, cls: 'note', body: 'keep me' }),
+});
+const guard = await (
+  await fetch(base + '/api/block/' + eBlock, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'clobbered' }),
+  })
+).json();
+check('refuses to edit over a comment', !!guard.error, JSON.stringify(guard));
+check('the comment is still there', fs.readFileSync(file, 'utf8').includes('keep me'));
+
 await new Promise((r) => server.close(r));
 console.log(failures === 0 ? '\nall e2e checks passed' : '\n' + failures + ' e2e check(s) failed');
 process.exitCode = failures === 0 ? 0 : 1;
