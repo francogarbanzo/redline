@@ -1,0 +1,34 @@
+{
+  "name": "redline-md",
+  "version": "0.1.0",
+  "description": "Comment on markdown your AI agent wrote, then hand the comments back to it.",
+  "type": "module",
+  "bin": {
+    "redline": "bin/redline.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "commands",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "markdown",
+    "criticmarkup",
+    "review",
+    "comments",
+    "claude-code",
+    "ai-agents"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "e2e": "node test/e2e.mjs"
+  },
+  "dependencies": {
+    "marked": "^18.0.9"
+  }
+}
