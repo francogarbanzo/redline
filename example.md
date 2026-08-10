@@ -7,7 +7,7 @@ organisation. With over a decade of experience, I believe I would be a great fit
 for this role.
 
 At Meta, I leveraged cross-functional synergies to drive impactful outcomes at
-scale, partnering with stakeholders across the{== organisation ==}{>>[rl:9f3nev issue] change this word<<}to deliver
+scale, partnering with stakeholders across the {==organisation==}{>>[rl:9f3nev issue] change this word<<} to deliver
 best-in-class results. I am passionate about quality and have a proven track
 record of success in fast-paced environments.
 
